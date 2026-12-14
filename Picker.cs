@@ -2,7 +2,6 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Management;
@@ -18,6 +17,7 @@ namespace CodexSwitch
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly Label status = new Label();
         private readonly Button add = new Button();
+        private readonly Button parallel = new Button();
         private readonly Button finish = new Button();
         private Profile waiting;
         private bool waitingShared;
@@ -31,7 +31,6 @@ namespace CodexSwitch
         private Icon avatar;
         private CancellationTokenSource pending;
 
-        [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
 
         /// <summary>Map layout units to the Windows system DPI.</summary>
         private int D(int value) { return (int)Math.Round(value * scale); }
@@ -52,6 +51,10 @@ namespace CodexSwitch
             var title = new Label { Text = "切换账户", Font = new Font(Font.FontFamily, 15, FontStyle.Bold) };
             title.SetBounds(D(20), D(17), D(240), D(36));
             Controls.Add(title);
+            Style(parallel, "全部打开", Color.FromArgb(237, 242, 243), green);
+            parallel.SetBounds(D(255), D(15), D(107), D(36));
+            parallel.Click += (s, e) => OpenAll();
+            Controls.Add(parallel);
             accounts.AutoScroll = true;
             accounts.WrapContents = false;
             accounts.FlowDirection = FlowDirection.TopDown;
@@ -90,27 +93,10 @@ namespace CodexSwitch
             }
         }
 
-        /// <summary>Draw a recognizable avatar at notification-icon size.</summary>
-        private Icon MakeAvatar()
-        {
-            using (var b = new Bitmap(64, 64))
-            using (var g = Graphics.FromImage(b))
-            using (var brush = new SolidBrush(green))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.FillEllipse(brush, 1, 1, 62, 62);
-                g.FillEllipse(Brushes.White, 22, 11, 20, 20);
-                g.FillPie(Brushes.White, 13, 35, 38, 32, 180, 180);
-                IntPtr handle = b.GetHicon();
-                try { using (var icon = Icon.FromHandle(handle)) return (Icon)icon.Clone(); }
-                finally { DestroyIcon(handle); }
-            }
-        }
-
         /// <summary>Left-click opens the account picker. Right-click also offers exit.</summary>
         private void SetupTray()
         {
-            avatar = MakeAvatar();
+            avatar = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Icon = avatar;
             tray.Icon = avatar;
             tray.Text = "Codex Switch · 切换账户";
@@ -190,7 +176,7 @@ namespace CodexSwitch
             {
                 while (accounts.Controls.Count > 0) accounts.Controls[0].Dispose();
                 foreach (var profile in Profile.List()) accounts.Controls.Add(Row(profile));
-                status.Text = "关闭后，点系统托盘的绿色头像切换";
+                status.Text = "关闭后，点系统托盘的长兽图标切换";
             }
             catch (IOException) { status.Text = "读取账户目录失败，请检查文件是否被占用。"; }
             catch (UnauthorizedAccessException) { status.Text = "当前用户没有权限读取账户目录。"; }
@@ -269,6 +255,53 @@ namespace CodexSwitch
                 await OpenAccount(profile, true);
         }
 
+        /// <summary>Keep running desktops intact and start missing secondary accounts independently.</summary>
+        private async void OpenAll()
+        {
+            if (busy || MessageBox.Show(this, "保留已开的窗口，其余新增账户本次使用各自的独立对话。新消息不会自动合并到共享记录。继续吗？",
+                "全部打开", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+            pending = new CancellationTokenSource();
+            busy = true;
+            parallel.Enabled = accounts.Enabled = false;
+            add.Text = "取消等待";
+            var problems = new System.Collections.Generic.List<string>();
+            try
+            {
+                foreach (var item in Profile.List())
+                {
+                    pending.Token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if (StateOwners.Instances(item).Length != 0) continue;
+                        if (item.IsDefault && (Desktop.Blockers(item, true).Count > 0 ||
+                            StateOwners.Writers(Profile.Original).Length > 0))
+                        {
+                            problems.Add("原有账户的索引正在使用。请先退出共享窗口，再点全部打开。");
+                            continue;
+                        }
+                        await Desktop.Open(item.ForParallelUse(), Report, pending.Token, false);
+                    }
+                    catch (IOException ex) { problems.Add(item.Label + "：" + ex.Message); }
+                    catch (Win32Exception ex) { problems.Add(item.Label + "：" + ex.Message); }
+                }
+                if (problems.Count > 0) Warn(String.Join("\n", problems));
+                else Hide();
+            }
+            catch (OperationCanceledException) { }
+            catch (ManagementException ex) { Warn(ex.Message); }
+            catch (COMException ex) { Warn(ex.Message); }
+            catch (UnauthorizedAccessException ex) { Warn(ex.Message); }
+            catch (IOException ex) { Warn(ex.Message); }
+            finally
+            {
+                busy = false;
+                pending.Dispose();
+                parallel.Enabled = accounts.Enabled = true;
+                add.Text = "＋   添加账户";
+                Report("关闭后，点系统托盘的长兽图标切换");
+            }
+        }
+
         /// <summary>Prevent overlapping launches and keep failures visible.</summary>
         private async void SwitchTo(Profile profile)
         {
@@ -285,6 +318,7 @@ namespace CodexSwitch
                 Profile target = Profile.Recall(out mode);
                 if (target != null)
                     await OpenAccount(target, mode);
+                else if (Environment.GetCommandLineArgs().Contains("--open-all")) OpenAll();
                 else if (Environment.GetCommandLineArgs().Contains("--project-sync"))
                 {
                     var shared = Profile.List().Where(p => p.Shared).ToArray();
@@ -343,7 +377,7 @@ namespace CodexSwitch
             busy = true;
             waiting = profile;
             waitingShared = shared ?? (profile.Shared || profile.IsDefault);
-            accounts.Enabled = false;
+            parallel.Enabled = accounts.Enabled = false;
             add.Text = "取消等待";
             status.Text = "正在打开 " + profile.Label + " …";
             try
@@ -381,7 +415,7 @@ namespace CodexSwitch
                 catch (IOException e) { Warn(e.Message); }
                 catch (UnauthorizedAccessException e) { Warn(e.Message); }
                 pending.Dispose();
-                accounts.Enabled = true;
+                parallel.Enabled = accounts.Enabled = true;
                 add.Text = "＋   添加账户";
                 if (!IsDisposed) Reload();
             }

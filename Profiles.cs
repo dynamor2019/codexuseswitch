@@ -13,14 +13,22 @@ namespace CodexSwitch
         internal static readonly string Root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexSwitch");
         private readonly string home;
+        private readonly bool temporaryPrivate;
         internal readonly string Label;
         internal bool IsDefault { get { return home == null; } }
 
         /// <summary>Null home represents the original desktop profile.</summary>
-        private Profile(string label, string directory)
+        private Profile(string label, string directory, bool independent = false)
         {
             Label = label;
             home = directory;
+            temporaryPrivate = independent;
+        }
+
+        /// <summary>Use the account's own database for this launch without changing the saved preference.</summary>
+        internal Profile ForParallelUse()
+        {
+            return IsDefault ? this : new Profile(Label, home, true);
         }
 
         public override string ToString() { return Label; }
@@ -99,7 +107,7 @@ namespace CodexSwitch
         internal static readonly string Original = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
         internal string Runtime { get { return IsDefault ? Original : Path.Combine(home, "codex"); } }
-        internal bool Shared { get { return !IsDefault && File.Exists(Path.Combine(home, "share-local.flag")); } }
+        internal bool Shared { get { return !IsDefault && !temporaryPrivate && File.Exists(Path.Combine(home, "share-local.flag")); } }
         internal string StateRoot { get { return Shared ? Original : Runtime; } }
         private static readonly string Request = Path.Combine(Root, "pending-switch.txt");
 

@@ -76,7 +76,11 @@ namespace CodexSwitch
             {
                 if (target.Runtime != p.Runtime && !(share && (p.Shared || p.IsDefault))) continue;
                 foreach (int id in StateOwners.Instances(p))
+                {
+                    if (target.Runtime != p.Runtime && !p.IsDefault && StateOwners.IsConnected(p.ForParallelUse(), id))
+                        continue;
                     result[id] = p.Label;
+                }
             }
             return result;
         }
@@ -115,7 +119,7 @@ namespace CodexSwitch
             {
                 int pid;
                 GetWindowThreadProcessId(window, out pid);
-                if (!exclusive || await Task.Run(() => StateOwners.IsConnected(profile, pid)))
+                if (!exclusive || !modeChanged || await Task.Run(() => StateOwners.IsConnected(profile, pid)))
                 {
                     cancel.ThrowIfCancellationRequested();
                     if (IsIconic(window)) ShowWindowAsync(window, 9);
