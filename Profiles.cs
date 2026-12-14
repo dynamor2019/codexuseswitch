@@ -157,6 +157,14 @@ namespace CodexSwitch
                 env.Remove(key);
             if (!IsDefault)
             {
+                // A switcher started inside another client can inherit that client's temporary proxy.
+                foreach (string key in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY" })
+                {
+                    string value = Environment.GetEnvironmentVariable(key, EnvironmentVariableTarget.User)
+                        ?? Environment.GetEnvironmentVariable(key, EnvironmentVariableTarget.Machine);
+                    if (String.IsNullOrWhiteSpace(value)) env.Remove(key);
+                    else env[key] = value;
+                }
                 if (!Directory.Exists(home)) throw new DirectoryNotFoundException("找不到账户目录，请重新启动。");
                 foreach (string key in new[] { "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN",
                     "OPENAI_BASE_URL", "CODEX_SQLITE_HOME", "CODEX_REMOTE", "CODEX_REMOTE_AUTH_TOKEN" })
